@@ -262,11 +262,17 @@ STDC=c11
 LTO = -flto
 
 LIBNAME = libisoalloc.so
+SOEXT = so
+## Shared libraries built for the preload tests get an rpath
+## relative install name on macOS so dyld finds them from any cwd
+PRELOAD_LIB_FLAGS =
 
 UNAME := $(shell uname)
 ifeq ($(UNAME), Darwin)
 OS_FLAGS =
 LIBNAME = libisoalloc.dylib
+SOEXT = dylib
+PRELOAD_LIB_FLAGS = -Wl,-install_name,@rpath/libpreload_exit_order.dylib
 ifeq ($(MEMCPY_SANITY), -DMEMCPY_SANITY=1)
 CFLAGS += -D_FORTIFY_SOURCE=0
 endif
@@ -546,6 +552,31 @@ endif
 	@echo "Running system malloc Performance Test"
 	build/malloc_tests
 
+## Preload tests. Builds the release library with the C and C++
+## hooks, then builds programs that do not link it at all and runs
+## them with the library inserted the way a user would: LD_PRELOAD
+## on Linux, DYLD_INSERT_LIBRARIES on macOS. They check that every
+## allocation entry point is taken over, that pointers from the
+## system allocator are handled, that fork and threads are safe
+## and that other libraries can allocate from their destructors.
+## Pass ABORT_ON_UNOWNED_PTR=-DABORT_ON_UNOWNED_PTR=0 to run them
+## against the less strict configuration too.
+PRELOAD_TEST_CFLAGS = -O1 -Wall -pthread $(OS_FLAGS)
+preload_tests: cpp_library
+	@echo "make preload_tests"
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/interpose_check.c -o $(BUILD_DIR)/preload_interpose_check -ldl
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/foreign_ptr.c -o $(BUILD_DIR)/preload_foreign_ptr -ldl
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/fork_safety.c -o $(BUILD_DIR)/preload_fork_safety -ldl
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/thread_churn.c -o $(BUILD_DIR)/preload_thread_churn -ldl
+	$(CXX) -std=$(STDCXX) $(PRELOAD_TEST_CFLAGS) tests/preload/cpp_hooks.cpp -o $(BUILD_DIR)/preload_cpp_hooks -ldl
+	$(CC) $(PRELOAD_TEST_CFLAGS) -fPIC -shared $(PRELOAD_LIB_FLAGS) tests/preload/exit_order_lib.c -o $(BUILD_DIR)/libpreload_exit_order.$(SOEXT)
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/exit_order_main.c -L$(BUILD_DIR) -lpreload_exit_order -Wl,-rpath,$(abspath $(BUILD_DIR)) -o $(BUILD_DIR)/preload_exit_order -ldl
+	bash utils/run_preload_tests.sh $(BUILD_DIR)/$(LIBNAME) "$(THREAD_SUPPORT)"
+
+## The macOS specific name for the same thing. Interposing and the
+## malloc zone only exist there, see malloc_hook.c
+test_macos: preload_tests
+
 ## C++ Support - Build a debug version of the unit test
 cpp_tests: clean cpp_library_debug
 	@echo "make cpp_tests"
@@ -556,10 +587,10 @@ install:
 	cp -pR build/$(LIBNAME) /usr/lib/
 
 format:
-	clang-format-18 $(SRC_DIR)/*.* tests/*.* include/*.h -i
+	clang-format-18 $(SRC_DIR)/*.* tests/*.* tests/preload/*.* include/*.h -i
 
 format-ci:
-	clang-format-18 --Werror --dry-run $(SRC_DIR)/*.* tests/*.* include/*.h -i
+	clang-format-18 --Werror --dry-run $(SRC_DIR)/*.* tests/*.* tests/preload/*.* include/*.h -i
 
 clean:
 	rm -rf build/* tests_perf_analysis.txt big_tests_perf_analysis.txt gmon.out \

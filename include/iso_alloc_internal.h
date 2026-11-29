@@ -563,9 +563,22 @@ INTERNAL_HIDDEN uint8_t _iso_alloc_get_mem_tag(void *p, iso_alloc_zone_t *zone);
 INTERNAL_HIDDEN void _iso_alloc_verify_tag(void *p, iso_alloc_zone_t *zone);
 INTERNAL_HIDDEN size_t _iso_alloc_print_stats(void);
 INTERNAL_HIDDEN size_t _iso_chunk_size(void *p);
+INTERNAL_HIDDEN bool _iso_alloc_chunk_lookup(void *p, size_t *size);
 INTERNAL_HIDDEN int64_t check_canary_no_abort(iso_alloc_zone_t *zone, const void *p);
 INTERNAL_HIDDEN void _iso_alloc_initialize(void);
 INTERNAL_HIDDEN void _iso_alloc_destroy(void);
+#if THREAD_SUPPORT
+INTERNAL_HIDDEN void _iso_alloc_fork_prepare(void);
+INTERNAL_HIDDEN void _iso_alloc_fork_parent(void);
+INTERNAL_HIDDEN void _iso_alloc_fork_child(void);
+#endif
+#if __APPLE__ && MALLOC_HOOK
+/* The macOS hook layer, see malloc_hook.c */
+INTERNAL_HIDDEN void _iso_alloc_darwin_zone_init(void);
+INTERNAL_HIDDEN void _iso_alloc_darwin_free(void *p);
+INTERNAL_HIDDEN void _iso_alloc_darwin_free_size(void *p, size_t size);
+INTERNAL_HIDDEN void *_iso_alloc_darwin_realloc(void *p, size_t size);
+#endif
 #ifdef __cplusplus
 }
 #endif
