@@ -184,30 +184,29 @@ struct iso_interpose_t {
     iso_interpose_fn_t replacee;
 };
 
-#define ISO_INTERPOSE(hook, orig) \
-    { reinterpret_cast<iso_interpose_fn_t>(hook), reinterpret_cast<iso_interpose_fn_t>(orig) }
+#define ISO_FN(f) reinterpret_cast<iso_interpose_fn_t>(f)
 
 __attribute__((used)) static const iso_interpose_t iso_cpp_interposers[] __attribute__((section("__DATA,__interpose"))) = {
-    ISO_INTERPOSE(hook_new, _Znwm),
-    ISO_INTERPOSE(hook_new, _Znam),
-    ISO_INTERPOSE(hook_new_nothrow, _ZnwmRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_new_nothrow, _ZnamRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_new_aligned, _ZnwmSt11align_val_t),
-    ISO_INTERPOSE(hook_new_aligned, _ZnamSt11align_val_t),
-    ISO_INTERPOSE(hook_new_aligned_nothrow, _ZnwmSt11align_val_tRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_new_aligned_nothrow, _ZnamSt11align_val_tRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_delete, _ZdlPv),
-    ISO_INTERPOSE(hook_delete, _ZdaPv),
-    ISO_INTERPOSE(hook_delete_sized, _ZdlPvm),
-    ISO_INTERPOSE(hook_delete_sized, _ZdaPvm),
-    ISO_INTERPOSE(hook_delete_nothrow, _ZdlPvRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_delete_nothrow, _ZdaPvRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_delete_aligned, _ZdlPvSt11align_val_t),
-    ISO_INTERPOSE(hook_delete_aligned, _ZdaPvSt11align_val_t),
-    ISO_INTERPOSE(hook_delete_sized_aligned, _ZdlPvmSt11align_val_t),
-    ISO_INTERPOSE(hook_delete_sized_aligned, _ZdaPvmSt11align_val_t),
-    ISO_INTERPOSE(hook_delete_aligned_nothrow, _ZdlPvSt11align_val_tRKSt9nothrow_t),
-    ISO_INTERPOSE(hook_delete_aligned_nothrow, _ZdaPvSt11align_val_tRKSt9nothrow_t),
+    {ISO_FN(hook_new), ISO_FN(_Znwm)},
+    {ISO_FN(hook_new), ISO_FN(_Znam)},
+    {ISO_FN(hook_new_nothrow), ISO_FN(_ZnwmRKSt9nothrow_t)},
+    {ISO_FN(hook_new_nothrow), ISO_FN(_ZnamRKSt9nothrow_t)},
+    {ISO_FN(hook_new_aligned), ISO_FN(_ZnwmSt11align_val_t)},
+    {ISO_FN(hook_new_aligned), ISO_FN(_ZnamSt11align_val_t)},
+    {ISO_FN(hook_new_aligned_nothrow), ISO_FN(_ZnwmSt11align_val_tRKSt9nothrow_t)},
+    {ISO_FN(hook_new_aligned_nothrow), ISO_FN(_ZnamSt11align_val_tRKSt9nothrow_t)},
+    {ISO_FN(hook_delete), ISO_FN(_ZdlPv)},
+    {ISO_FN(hook_delete), ISO_FN(_ZdaPv)},
+    {ISO_FN(hook_delete_sized), ISO_FN(_ZdlPvm)},
+    {ISO_FN(hook_delete_sized), ISO_FN(_ZdaPvm)},
+    {ISO_FN(hook_delete_nothrow), ISO_FN(_ZdlPvRKSt9nothrow_t)},
+    {ISO_FN(hook_delete_nothrow), ISO_FN(_ZdaPvRKSt9nothrow_t)},
+    {ISO_FN(hook_delete_aligned), ISO_FN(_ZdlPvSt11align_val_t)},
+    {ISO_FN(hook_delete_aligned), ISO_FN(_ZdaPvSt11align_val_t)},
+    {ISO_FN(hook_delete_sized_aligned), ISO_FN(_ZdlPvmSt11align_val_t)},
+    {ISO_FN(hook_delete_sized_aligned), ISO_FN(_ZdaPvmSt11align_val_t)},
+    {ISO_FN(hook_delete_aligned_nothrow), ISO_FN(_ZdlPvSt11align_val_tRKSt9nothrow_t)},
+    {ISO_FN(hook_delete_aligned_nothrow), ISO_FN(_ZdaPvSt11align_val_tRKSt9nothrow_t)},
 };
 
 #else // !__APPLE__
