@@ -13,7 +13,11 @@
 #if USE_SPINLOCK
 atomic_flag root_busy_flag;
 #else
-pthread_mutex_t root_busy_mutex;
+/* Statically initialized so it is valid before any init path
+ * runs. A zero filled pthread_mutex_t is not a usable mutex on
+ * every platform, on macOS locking one fails with EINVAL and
+ * silently does nothing */
+pthread_mutex_t root_busy_mutex = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 uint32_t g_page_size;
@@ -204,6 +208,9 @@ INTERNAL_HIDDEN void iso_alloc_initialize_global_root(void) {
         return;
     }
 
+    g_page_size = sysconf(_SC_PAGESIZE);
+    g_page_size_shift = _log2(g_page_size);
+
     _root = iso_alloc_new_root();
 
     if(_root == NULL) {
@@ -213,6 +220,14 @@ INTERNAL_HIDDEN void iso_alloc_initialize_global_root(void) {
     /* We mlock the root or every allocation would
      * result in a soft page fault */
     MLOCK(_root, sizeof(iso_alloc_root));
+
+#if THREAD_SUPPORT && !USE_SPINLOCK
+    /* The root is fresh from mmap and these must be valid
+     * before anything can take them, whichever init path
+     * created the root */
+    pthread_mutex_init(&_root->big_zone_free_mutex, NULL);
+    pthread_mutex_init(&_root->big_zone_used_mutex, NULL);
+#endif
 
 #if ARM_MTE
     if(iso_is_mte_supported() == false) {
@@ -311,27 +326,12 @@ INTERNAL_HIDDEN void iso_alloc_initialize_global_root(void) {
     _root->zone_handle_mask = rand_uint64();
     _root->big_zone_next_mask = us_rand_uint64(&_root->seed);
     _root->big_zone_canary_secret = us_rand_uint64(&_root->seed);
-}
 
-INTERNAL_HIDDEN void _iso_alloc_initialize(void) {
-    if(_root != NULL) {
-        return;
-    }
-
-    g_page_size = sysconf(_SC_PAGESIZE);
-    g_page_size_shift = _log2(g_page_size);
-
-    iso_alloc_initialize_global_root();
-
-#if THREAD_SUPPORT && !USE_SPINLOCK
-    pthread_mutex_init(&root_busy_mutex, NULL);
-    pthread_mutex_init(&_root->big_zone_free_mutex, NULL);
-    pthread_mutex_init(&_root->big_zone_used_mutex, NULL);
-#if ALLOC_SANITY
-    pthread_mutex_init(&sane_cache_mutex, NULL);
-#endif
-#endif
-
+    /* Everything below used to run only from the constructor.
+     * When a caller beats the constructor, which is the normal
+     * case under LD_PRELOAD and DYLD_INSERT_LIBRARIES, the
+     * root was created lazily and all of this was skipped, so
+     * malloc(0) returned NULL for the life of the process */
 #if HEAP_PROFILER
     _initialize_profiler();
 #endif
@@ -362,6 +362,50 @@ INTERNAL_HIDDEN void _iso_alloc_initialize(void) {
         LOG("Could not register signal handler");
     }
 #endif
+}
+
+/* Work that needs the root but must not run under the root
+ * lock, because it calls into libc or the system allocator
+ * which may allocate. Runs once, from whichever init path
+ * created the root, after that path released the lock */
+static void post_root_init(void) {
+#if THREAD_SUPPORT
+    static atomic_flag done;
+
+    if(atomic_flag_test_and_set(&done)) {
+        return;
+    }
+#else
+    static bool done;
+
+    if(done == true) {
+        return;
+    }
+
+    done = true;
+#endif
+
+#if __APPLE__ && MALLOC_HOOK
+    /* Registers the malloc zone, which also gives us the
+     * libSystem fork callbacks */
+    _iso_alloc_darwin_zone_init();
+#elif THREAD_SUPPORT
+    pthread_atfork(_iso_alloc_fork_prepare, _iso_alloc_fork_parent, _iso_alloc_fork_child);
+#endif
+}
+
+INTERNAL_HIDDEN void _iso_alloc_initialize(void) {
+    if(_root == NULL) {
+        LOCK_ROOT();
+
+        if(_root == NULL) {
+            iso_alloc_initialize_global_root();
+        }
+
+        UNLOCK_ROOT();
+    }
+
+    post_root_init();
 }
 
 #if AUTO_CTOR_DTOR
@@ -1680,8 +1724,6 @@ static __attribute__((cold, noinline)) void initialize_root_slow(iso_alloc_zone_
             LOG_AND_ABORT("_root was NULL but zone %p was not", zone);
         }
 
-        g_page_size = sysconf(_SC_PAGESIZE);
-        g_page_size_shift = _log2(g_page_size);
         iso_alloc_initialize_global_root();
 #else
         LOG_AND_ABORT("Root never initialized!");
@@ -1689,6 +1731,7 @@ static __attribute__((cold, noinline)) void initialize_root_slow(iso_alloc_zone_
     }
 
     UNLOCK_ROOT();
+    post_root_init();
 }
 
 INTERNAL_HIDDEN ASSUME_ALIGNED void *_iso_alloc(iso_alloc_zone_t *zone, size_t size) {
@@ -2242,6 +2285,13 @@ INTERNAL_HIDDEN void _iso_free(void *p, bool permanent) {
         return;
     }
 
+    /* A free before the first allocation can only name a
+     * pointer we do not own, but the lookups below need a
+     * root to say so */
+    if(UNLIKELY(_root == NULL)) {
+        initialize_root_slow(NULL);
+    }
+
     /* All pointers to chunks should be 8 byte aligned.
      * This is true whether its big zone or not */
     if(UNLIKELY(IS_ALIGNED((uintptr_t) p) != 0)) {
@@ -2312,6 +2362,10 @@ INTERNAL_HIDDEN void _iso_free(void *p, bool permanent) {
 INTERNAL_HIDDEN void _iso_free_size(void *p, size_t size) {
     if(p == NULL) {
         return;
+    }
+
+    if(UNLIKELY(_root == NULL)) {
+        initialize_root_slow(NULL);
     }
 
 #if NO_ZERO_ALLOCATIONS
@@ -2865,14 +2919,24 @@ INTERNAL_HIDDEN void _iso_alloc_unprotect_root(void) {
     UNLOCK_ROOT();
 }
 
-INTERNAL_HIDDEN size_t _iso_chunk_size(void *p) {
+/* Says whether p is a chunk this allocator handed out and if
+ * so how large it is. Never aborts, so the hook layer can tell
+ * a pointer from another allocator apart from a wild one. A
+ * NULL p and the zero allocation page are owned with size 0 */
+INTERNAL_HIDDEN bool _iso_alloc_chunk_lookup(void *p, size_t *size) {
+    *size = 0;
+
     if(p == NULL) {
-        return 0;
+        return true;
+    }
+
+    if(UNLIKELY(_root == NULL)) {
+        initialize_root_slow(NULL);
     }
 
 #if NO_ZERO_ALLOCATIONS
     if(UNLIKELY(p == _root->zero_alloc_page)) {
-        return 0;
+        return true;
     }
 #endif
 
@@ -2881,9 +2945,9 @@ INTERNAL_HIDDEN size_t _iso_chunk_size(void *p) {
     _sane_allocation_t *sane_alloc = _get_sane_alloc(p);
 
     if(sane_alloc != NULL) {
-        size_t orig_size = sane_alloc->orig_size;
+        *size = sane_alloc->orig_size;
         UNLOCK_SANITY_CACHE();
-        return orig_size;
+        return true;
     }
 
     UNLOCK_SANITY_CACHE();
@@ -2891,23 +2955,35 @@ INTERNAL_HIDDEN size_t _iso_chunk_size(void *p) {
 
     iso_alloc_zone_t *zone = iso_find_zone_range(p);
 
-    if(UNLIKELY(zone == NULL)) {
-        iso_alloc_big_zone_t *big_zone = iso_find_big_zone(p, false);
-
-        if(UNLIKELY(big_zone == NULL)) {
-#if ABORT_ON_UNOWNED_PTR
-            LOG_AND_ABORT("Could not find any zone for allocation at 0x%p", p);
-#else
-            return 0;
-#endif
-        }
-
-        return big_zone->size;
+    if(LIKELY(zone != NULL)) {
+        /* The chunk size of a zone never changes while it
+         * holds a live chunk */
+        *size = zone->chunk_size;
+        return true;
     }
 
-    /* The chunk size of a zone never changes while it holds
-     * a live chunk */
-    return zone->chunk_size;
+    iso_alloc_big_zone_t *big_zone = iso_find_big_zone(p, false);
+
+    if(big_zone != NULL) {
+        *size = big_zone->size;
+        return true;
+    }
+
+    return false;
+}
+
+INTERNAL_HIDDEN size_t _iso_chunk_size(void *p) {
+    size_t size = 0;
+
+    if(UNLIKELY(_iso_alloc_chunk_lookup(p, &size) == false)) {
+#if ABORT_ON_UNOWNED_PTR
+        LOG_AND_ABORT("Could not find any zone for allocation at 0x%p", p);
+#else
+        return 0;
+#endif
+    }
+
+    return size;
 }
 
 INTERNAL_HIDDEN void _free_big_zone_list(iso_alloc_big_zone_t *head) {
@@ -2946,6 +3022,78 @@ INTERNAL_HIDDEN void _free_big_zone_list(iso_alloc_big_zone_t *head) {
         big_zone = big;
     }
 }
+
+#if THREAD_SUPPORT
+/* fork() copies every lock in whatever state the other threads
+ * left it. A child that inherits a held root mutex or zone flag
+ * hangs on its first allocation. The prepare handler takes
+ * every lock in the documented order, root, big zone lists,
+ * sanity cache, registry, quarantines, zones, so the child
+ * starts with each one held by the only thread it has, which is
+ * the one that took them. Both the parent and the child then
+ * release them. On macOS libSystem calls these through the
+ * registered malloc zone, elsewhere through pthread_atfork */
+static bool fork_locked;
+
+INTERNAL_HIDDEN void _iso_alloc_fork_prepare(void) {
+    if(_root == NULL) {
+        return;
+    }
+
+    LOCK_ROOT();
+    LOCK_BIG_ZONE_FREE();
+    LOCK_BIG_ZONE_USED();
+#if ALLOC_SANITY
+    LOCK_SANITY_CACHE();
+#endif
+    LOCK_THREAD_REGISTRY();
+
+    for(iso_quarantine_t *q = _root->quarantines; q != NULL; q = q->next) {
+        LOCK_QUARANTINE(q);
+    }
+
+    const uint16_t zones_used = _root->zones_used;
+
+    for(uint16_t i = 0; i < zones_used; i++) {
+        LOCK_ZONE(&_root->zones[i]);
+    }
+
+    fork_locked = true;
+}
+
+static void fork_release(void) {
+    if(fork_locked == false) {
+        return;
+    }
+
+    fork_locked = false;
+    const uint16_t zones_used = _root->zones_used;
+
+    for(uint16_t i = 0; i < zones_used; i++) {
+        UNLOCK_ZONE(&_root->zones[i]);
+    }
+
+    for(iso_quarantine_t *q = _root->quarantines; q != NULL; q = q->next) {
+        UNLOCK_QUARANTINE(q);
+    }
+
+    UNLOCK_THREAD_REGISTRY();
+#if ALLOC_SANITY
+    UNLOCK_SANITY_CACHE();
+#endif
+    UNLOCK_BIG_ZONE_USED();
+    UNLOCK_BIG_ZONE_FREE();
+    UNLOCK_ROOT();
+}
+
+INTERNAL_HIDDEN void _iso_alloc_fork_parent(void) {
+    fork_release();
+}
+
+INTERNAL_HIDDEN void _iso_alloc_fork_child(void) {
+    fork_release();
+}
+#endif
 
 INTERNAL_HIDDEN void _iso_alloc_destroy(void) {
     LOCK_ROOT();
@@ -3006,6 +3154,13 @@ INTERNAL_HIDDEN void _iso_alloc_destroy(void) {
     munmap((void *) ((uintptr_t) _root->zones - g_page_size), _root->zones_size);
 #endif
 
+#if ISO_DTOR_CLEANUP
+    /* Big zones in use belong to the program until it is gone.
+     * Destructors of other libraries and threads that are still
+     * running can use them after this one runs, so like the
+     * zones they are only unmapped when cleanup was asked for.
+     * The free list is kept too, an allocation after this point
+     * may reuse an entry from it */
     LOCK_BIG_ZONE_USED();
     _free_big_zone_list(_root->big_zone_used);
     UNLOCK_BIG_ZONE_USED();
@@ -3013,6 +3168,7 @@ INTERNAL_HIDDEN void _iso_alloc_destroy(void) {
     LOCK_BIG_ZONE_FREE();
     _free_big_zone_list(_root->big_zone_free);
     UNLOCK_BIG_ZONE_FREE();
+#endif
 
 #if ISO_DTOR_CLEANUP
     iso_ptr_map_destroy(&_root->zone_map);

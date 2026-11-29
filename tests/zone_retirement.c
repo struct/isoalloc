@@ -20,11 +20,31 @@ int main(int argc, char *argv[]) {
         return ERR;
     }
 
-    /* Zone 0 is the first default zone. Retire whatever
-     * size it holds */
-    const size_t sz = root->zones[0].chunk_size;
+    /* Zone 0 is the first default zone and the index this
+     * regression is about. It can only retire when nothing else
+     * holds a chunk in it. On macOS the library interposes the
+     * system allocator in every program that links it, so
+     * libSystem keeps a few chunks in the smallest class for the
+     * life of the process. Then the first default zone that is
+     * empty stands in, the retirement and index logic under test
+     * is the same for every index */
+    int32_t idx = -1;
 
-    const uint64_t chunk_count = root->zones[0].chunk_count;
+    for(int32_t i = 0; i < DEFAULT_ZONE_COUNT; i++) {
+        if(root->zones[i].af_count == 0) {
+            idx = i;
+            break;
+        }
+    }
+
+    if(idx < 0) {
+        LOG("Every default zone holds live chunks, cannot test retirement");
+        return ERR;
+    }
+
+    const size_t sz = root->zones[idx].chunk_size;
+
+    const uint64_t chunk_count = root->zones[idx].chunk_count;
     const uint64_t cycles = (chunk_count << root->zone_retirement_shf) + chunk_count;
 
     /* iso_free_size() releases chunks immediately (no quarantine)
@@ -40,15 +60,17 @@ int main(int argc, char *argv[]) {
         iso_free_size(q, sz);
     }
 
-    /* Zone 0 should have been retired and replaced in place. If
+    /* The zone should have been retired and replaced in place. If
      * alloc_count was never reset then retirement never triggered
      * and this test is no longer testing anything */
-    if(root->zones[0].alloc_count >= cycles) {
+    if(root->zones[idx].alloc_count >= cycles) {
+        LOG("Zone %d did not retire, alloc_count %u", idx, root->zones[idx].alloc_count);
         return ERR;
     }
 
-    /* The replacement zone must keep index 0 */
-    if(root->zones[0].index != 0) {
+    /* The replacement zone must keep its index */
+    if(root->zones[idx].index != idx) {
+        LOG("Zone %d was relabeled with index %u", idx, root->zones[idx].index);
         return ERR;
     }
 

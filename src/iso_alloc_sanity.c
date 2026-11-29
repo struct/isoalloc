@@ -174,7 +174,7 @@ INTERNAL_HIDDEN void _verify_zone(iso_alloc_zone_t *zone) {
 #if USE_SPINLOCK
 atomic_flag sane_cache_flag;
 #else
-pthread_mutex_t sane_cache_mutex;
+pthread_mutex_t sane_cache_mutex = PTHREAD_MUTEX_INITIALIZER;
 #endif
 #endif
 
