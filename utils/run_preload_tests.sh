@@ -39,13 +39,13 @@ run_with_timeout() {
     return $rc
 }
 
-tests=("preload_interpose_check" "preload_foreign_ptr" "preload_cpp_hooks" "preload_exit_order" "preload_thread_churn" "preload_fork_safety")
+tests=("preload_interpose_check" "preload_libc_semantics" "preload_foreign_ptr" "preload_cpp_hooks" "preload_exit_order" "preload_thread_churn" "preload_fork_safety")
 
 case "$lib_flags" in
     *THREAD_SUPPORT=0*)
         echo "Library built without THREAD_SUPPORT, skipping the multi threaded tests"
         export ISO_PRELOAD_NO_THREADS=1
-        tests=("preload_interpose_check" "preload_foreign_ptr" "preload_cpp_hooks" "preload_exit_order")
+        tests=("preload_interpose_check" "preload_libc_semantics" "preload_foreign_ptr" "preload_cpp_hooks" "preload_exit_order")
         ;;
 esac
 failure=0
@@ -67,6 +67,27 @@ for t in "${tests[@]}"; do
         succeeded=$((succeeded+1))
     fi
 done
+
+# gnulib based tools treat a NULL from realloc(NULL, 0) as out of
+# memory and exit with "memory exhausted". macOS strips the
+# insert variable from its own binaries so this only says
+# something elsewhere
+if [ "$(uname)" != "Darwin" ]; then
+    for tool in "grep -c root /etc/passwd" "sed -n s/root/x/p /etc/passwd" "sort /etc/passwd" "ls -la /"; do
+        echo -n "Running $tool"
+        out=$(run_with_timeout 60 $tool 2>&1 >/dev/null)
+        ret=$?
+
+        if [ $ret -ne 0 ]; then
+            echo "... Failed (exit $ret)"
+            echo "$out" | tail -5
+            failure=$((failure+1))
+        else
+            echo "... Succeeded"
+            succeeded=$((succeeded+1))
+        fi
+    done
+fi
 
 echo "Preload tests: $succeeded succeeded, $failure failed"
 

@@ -2408,6 +2408,20 @@ INTERNAL_HIDDEN void _iso_free_size(void *p, size_t size) {
     iso_alloc_zone_t *zone = iso_find_zone_range(p);
 
     if(UNLIKELY(zone == NULL)) {
+        /* A request with an alignment above a page is served by
+         * a big zone whatever its size, see _iso_alloc_aligned,
+         * so a small size can still name a big zone */
+        iso_alloc_big_zone_t *big_zone = iso_find_big_zone(p, true);
+
+        if(big_zone != NULL) {
+            if(UNLIKELY(big_zone->size < size)) {
+                LOG_AND_ABORT("Invalid big zone size (expected %d, got %d) for chunk 0x%p", big_zone->size, size, p);
+            }
+
+            iso_free_big_zone(big_zone, false);
+            return;
+        }
+
 #if ABORT_ON_UNOWNED_PTR
         LOG_AND_ABORT("Could not find zone for 0x%p", p);
 #else

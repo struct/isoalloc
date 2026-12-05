@@ -68,6 +68,14 @@ EXTERNAL_API FLATTEN NO_DISCARD size_t iso_zone_chunk_count(iso_alloc_zone_handl
 }
 
 EXTERNAL_API FLATTEN NO_DISCARD REALLOC_SIZE ASSUME_ALIGNED void *iso_realloc(void *p, size_t size) {
+    /* realloc(NULL, size) is malloc(size) for every size, zero
+     * included. Returning NULL for realloc(NULL, 0) reads as out
+     * of memory to callers such as gnulib's xrealloc, which is
+     * what made grep and sed die with "memory exhausted" */
+    if(p == NULL) {
+        return iso_alloc(size);
+    }
+
     if(size == 0) {
         iso_free(p);
         return NULL;
@@ -85,9 +93,7 @@ EXTERNAL_API FLATTEN NO_DISCARD REALLOC_SIZE ASSUME_ALIGNED void *iso_realloc(vo
         size = chunk_size;
     }
 
-    if(p != NULL) {
-        _iso_alloc_memcpy(r, p, size);
-    }
+    _iso_alloc_memcpy(r, p, size);
 
 #if PERM_FREE_REALLOC
     _iso_free(p, true);
