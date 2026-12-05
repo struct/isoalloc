@@ -566,6 +566,7 @@ preload_tests: cpp_library
 	@echo "make preload_tests"
 	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/interpose_check.c -o $(BUILD_DIR)/preload_interpose_check -ldl
 	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/foreign_ptr.c -o $(BUILD_DIR)/preload_foreign_ptr -ldl
+	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/libc_semantics.c -o $(BUILD_DIR)/preload_libc_semantics -ldl
 	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/fork_safety.c -o $(BUILD_DIR)/preload_fork_safety -ldl
 	$(CC) $(PRELOAD_TEST_CFLAGS) tests/preload/thread_churn.c -o $(BUILD_DIR)/preload_thread_churn -ldl
 	$(CXX) -std=$(STDCXX) $(PRELOAD_TEST_CFLAGS) tests/preload/cpp_hooks.cpp -o $(BUILD_DIR)/preload_cpp_hooks -ldl

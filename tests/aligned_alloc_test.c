@@ -112,6 +112,37 @@ int main(int argc, char *argv[]) {
         free(p);
     }
 
+    /* An alignment above a page puts even a small request in
+     * a big zone. realloc frees the old chunk by its size and
+     * previously aborted because that size named a zone. The
+     * volatile pointer keeps realloc(NULL, 0) a real call, it
+     * is malloc(0) and must not report failure with NULL */
+    void *small_aligned = NULL;
+    r = posix_memalign(&small_aligned, big_alignment, 128);
+
+    if(r != 0 || small_aligned == NULL) {
+        LOG_AND_ABORT("posix_memalign(%d, 128) failed", big_alignment);
+    }
+
+    memset(small_aligned, 0x42, 128);
+    uint8_t *grown = (uint8_t *) realloc(small_aligned, 4096);
+
+    if(grown == NULL || grown[0] != 0x42 || grown[127] != 0x42) {
+        LOG_AND_ABORT("realloc of a small chunk with a big alignment lost the contents");
+    }
+
+    free(grown);
+
+    static void *volatile null_ptr = NULL;
+    static volatile size_t zero_size = 0;
+    void *zr = realloc(null_ptr, zero_size);
+
+    if(zr == NULL) {
+        LOG_AND_ABORT("realloc(NULL, 0) returned NULL");
+    }
+
+    free(zr);
+
     /* Invalid alignments must fail with EINVAL and never
      * hand back memory with the wrong alignment. The values
      * are volatile so the compiler can't reject them itself */
