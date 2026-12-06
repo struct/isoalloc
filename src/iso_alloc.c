@@ -971,6 +971,20 @@ INTERNAL_HIDDEN iso_alloc_zone_t *_iso_new_zone(size_t size, bool internal, int3
         new_zone->preallocated_bitmap_idx = -1;
     }
 
+    /* A bitmap with a mapping of its own is mapped and unmapped
+     * with its zone, so its pages are new every time a zone is
+     * created. Everything below reads it before writing it:
+     * canary selection tests a bit before setting it, the free
+     * list is built by scanning it, and an allocation loads a
+     * qword to store it back. On Linux each of those pages
+     * would fault twice, once for the read and again for the
+     * write. Canary selection lands on every page of it anyway,
+     * so write to them all now. The small bitmaps that share a
+     * page live as long as the process and are left alone */
+    if(new_zone->preallocated_bitmap_idx == -1) {
+        write_fault_fresh_pages(new_zone->bitmap_start, new_zone->bitmap_size);
+    }
+
     char *name = NULL;
 
 #if NAMED_MAPPINGS && (__ANDROID__ || KERNEL_VERSION_SEQ_5_17)

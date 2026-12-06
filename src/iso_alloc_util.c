@@ -281,6 +281,37 @@ void decommit_zone_pages(void *p, size_t size, int32_t prot) {
 #endif
 }
 
+/* Makes the first touch of every page of a fresh mapping a
+ * write. Reading an untouched anonymous page maps the shared
+ * zero page read only on Linux, and the write that follows
+ * takes a second fault to replace it with a private page, so
+ * memory that is read before it is written pays for both. A
+ * store up front costs one fault per page, and where the
+ * kernel can populate the range it costs none. p is the start
+ * of a mapping nothing has written to yet */
+void write_fault_fresh_pages(void *p, size_t size) {
+#if __linux__ && defined(MADV_POPULATE_WRITE)
+    /* Linux 5.14 and later. Older kernels return EINVAL, which
+     * is remembered so they are only asked once */
+    static bool populate_unsupported;
+
+    if(populate_unsupported == false && size > g_page_size) {
+        if(madvise(p, ROUND_UP_PAGE(size), MADV_POPULATE_WRITE) == 0) {
+            return;
+        }
+
+        if(errno == EINVAL) {
+            populate_unsupported = true;
+        }
+    }
+#endif
+
+    for(size_t offset = 0; offset < size; offset += g_page_size) {
+        volatile uint8_t *b = ((volatile uint8_t *) p + offset);
+        *b = 0;
+    }
+}
+
 /* A cheap, coarse monotonic clock in milliseconds for the idle
  * zone purge. Precision of a few milliseconds is plenty */
 uint64_t coarse_now_ms(void) {

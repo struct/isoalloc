@@ -118,6 +118,8 @@ The Makefile targets are very simple:
 
 `make malloc_cmp_test` - Builds and runs a test that uses both iso_alloc and malloc for comparison
 
+`make rusage_test` - Runs fixed workloads against the release library and compares the page faults, peak RSS and CPU time of each, measured with `getrusage`, with the numbers a previous run recorded in `rusage_stats.txt`. Fails when a workload got more expensive. The file follows improvements on its own, `RUSAGE_UPDATE=1` accepts a regression and `RUSAGE_FILE=path` picks another file. The numbers are specific to a machine and build configuration
+
 `make c_library_objects` - Builds .o files to be linked in another compilation step
 
 `make c_library_objects_debug` - Builds debug .o files to be linked in another compilation step
