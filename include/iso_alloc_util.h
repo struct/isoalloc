@@ -33,6 +33,7 @@ INTERNAL_HIDDEN ASSUME_ALIGNED void *mmap_pages(size_t size, bool populate, cons
 INTERNAL_HIDDEN ASSUME_ALIGNED void *mmap_zone_pages(size_t size, size_t user_offset, const char *name, int32_t prot);
 INTERNAL_HIDDEN void mprotect_pages(void *p, size_t size, int32_t protection);
 INTERNAL_HIDDEN void decommit_zone_pages(void *p, size_t size, int32_t prot);
+INTERNAL_HIDDEN void write_fault_fresh_pages(void *p, size_t size);
 INTERNAL_HIDDEN uint64_t coarse_now_ms(void);
 INTERNAL_HIDDEN int32_t name_mapping(void *p, size_t sz, const char *name);
 INTERNAL_HIDDEN size_t next_pow2(size_t sz);

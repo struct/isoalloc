@@ -552,6 +552,21 @@ endif
 	@echo "Running system malloc Performance Test"
 	build/malloc_tests
 
+## Resource usage regression test. Runs fixed workloads against
+## the release library and compares the page faults, peak RSS and
+## CPU time each one cost with the numbers the last run recorded
+## in RUSAGE_FILE. Fails when a workload got more expensive. The
+## file follows improvements on its own, pass RUSAGE_UPDATE=1 to
+## accept a regression. The numbers are specific to a machine
+## and build configuration, so this is not part of make tests
+RUSAGE_FILE = rusage_stats.txt
+RUSAGE_UPDATE = 0
+
+rusage_test: clean library
+	@echo "make rusage_test"
+	$(CC) $(CFLAGS) $(OPTIMIZE) $(EXE_CFLAGS) $(OS_FLAGS) tests/rusage_test.c -o $(BUILD_DIR)/rusage_test $(LDFLAGS)
+	LD_LIBRARY_PATH=$(BUILD_DIR)/ ISO_RUSAGE_FILE=$(RUSAGE_FILE) ISO_RUSAGE_UPDATE=$(RUSAGE_UPDATE) $(BUILD_DIR)/rusage_test
+
 ## Preload tests. Builds the release library with the C and C++
 ## hooks, then builds programs that do not link it at all and runs
 ## them with the library inserted the way a user would: LD_PRELOAD
