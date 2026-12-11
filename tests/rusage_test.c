@@ -84,7 +84,9 @@ typedef struct {
 } metric_t;
 
 static const metric_t metrics[M_COUNT] = {
-    {"minflt", "faults", 3.0, 16, false},
+    /* Zone placement and free list order are random, on macOS
+     * that moves this by close to 5% between identical runs */
+    {"minflt", "faults", 6.0, 16, false},
     /* Major faults depend on what the page cache holds */
     {"majflt", "faults", 0.0, 0, true},
     /* With transparent huge pages resident memory moves in

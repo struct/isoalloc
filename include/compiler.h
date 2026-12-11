@@ -21,7 +21,13 @@
 #if __clang__
 #define INLINE __attribute__((always_inline))
 #else
-#define INLINE __attribute__((inline))
+/* GCC has no inline attribute, the one that used to be here was
+ * ignored with a warning. always_inline is not an option either:
+ * GCC makes it an error when the body is in another file, which
+ * it is for several of these. The release build uses link time
+ * optimization instead, which lets GCC inline the hot path
+ * across files on its own judgment */
+#define INLINE
 #endif
 #define FLATTEN __attribute__((flatten))
 #endif
