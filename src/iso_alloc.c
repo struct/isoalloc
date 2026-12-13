@@ -326,6 +326,7 @@ INTERNAL_HIDDEN void iso_alloc_initialize_global_root(void) {
     _root->zone_handle_mask = rand_uint64();
     _root->big_zone_next_mask = us_rand_uint64(&_root->seed);
     _root->big_zone_canary_secret = us_rand_uint64(&_root->seed);
+    _root->big_zone_seed = us_rand_uint64(&_root->seed);
 
     /* Everything below used to run only from the constructor.
      * When a caller beats the constructor, which is the normal
@@ -548,9 +549,38 @@ INTERNAL_HIDDEN void _iso_alloc_purge_idle_zones(void) {
     }
 }
 
+/* One purge pass over the big zone free list. A free big zone
+ * keeps its pages so it can be reused without faulting them
+ * back in. One that is still on the list a full pass after it
+ * was freed has its pages returned to the OS, so a zone stays
+ * resident for between one and two purge delays */
+INTERNAL_HIDDEN void _iso_alloc_purge_idle_big_zones(void) {
+    LOCK_BIG_ZONE_FREE();
+
+    iso_alloc_big_zone_t *big = _root->big_zone_free;
+
+    while(big != NULL) {
+        big = UNMASK_BIG_ZONE_NEXT(big);
+        check_big_canary(big);
+
+        if(big->resident == BIG_ZONE_RESIDENT) {
+            big->resident = BIG_ZONE_RESIDENT_IDLE;
+        } else if(big->resident == BIG_ZONE_RESIDENT_IDLE) {
+            dont_need_pages(big->user_pages_start, big->size);
+            big->resident = BIG_ZONE_RELEASED;
+            _root->big_zone_resident_bytes -= big->size;
+        }
+
+        big = big->next;
+    }
+
+    UNLOCK_BIG_ZONE_FREE();
+}
+
 #if ZONE_PURGE_DELAY_MS > 0
-/* Called from the free path after a quarantine flush. Runs a
- * purge pass when the delay has passed, one thread at a time */
+/* Called from the free path after a quarantine flush, and when
+ * a big zone is freed. Runs a purge pass when the delay has
+ * passed, one thread at a time */
 static void maybe_purge_idle_zones(void) {
     const uint64_t now = coarse_now_ms();
 
@@ -567,6 +597,7 @@ static void maybe_purge_idle_zones(void) {
     if((now - _root->last_purge_ms) >= ZONE_PURGE_DELAY_MS) {
         _root->last_purge_ms = now;
         _iso_alloc_purge_idle_zones();
+        _iso_alloc_purge_idle_big_zones();
     }
 
 #if THREAD_SUPPORT
@@ -578,6 +609,7 @@ static void maybe_purge_idle_zones(void) {
 #if UNIT_TESTING
 EXTERNAL_API void _iso_alloc_purge_now(void) {
     _iso_alloc_purge_idle_zones();
+    _iso_alloc_purge_idle_big_zones();
 }
 #endif
 
@@ -2685,7 +2717,23 @@ INTERNAL_HIDDEN void iso_free_big_zone(iso_alloc_big_zone_t *big_zone, bool perm
        big_zone->ttl < BIG_ZONE_ALLOC_RETIRE) {
         POISON_BIG_ZONE(big_zone);
         big_zone->free = true;
-        dont_need_pages(big_zone->user_pages_start, big_zone->size);
+
+        /* Returning the pages here means the next allocation of
+         * this size faults every one of them back in, which is
+         * most of the cost of a program that allocates and frees
+         * big chunks in a loop. Up to BIG_ZONE_RESIDENT_MAX bytes
+         * of free big zones stay resident and the idle purge
+         * returns the ones nothing reused */
+#if ZONE_PURGE_DELAY_MS > 0
+        if(big_zone->size <= BIG_ZONE_RESIDENT_MAX && _root->big_zone_resident_bytes <= (BIG_ZONE_RESIDENT_MAX - big_zone->size)) {
+            big_zone->resident = BIG_ZONE_RESIDENT;
+            _root->big_zone_resident_bytes += big_zone->size;
+        } else
+#endif
+        {
+            big_zone->resident = BIG_ZONE_RELEASED;
+            dont_need_pages(big_zone->user_pages_start, big_zone->size);
+        }
 
 #if PROTECT_FREE_BIG_ZONES
         mprotect_pages(big_zone->user_pages_start, big_zone->size, PROT_NONE);
@@ -2696,6 +2744,12 @@ INTERNAL_HIDDEN void iso_free_big_zone(iso_alloc_big_zone_t *big_zone, bool perm
         _root->big_zone_free = MASK_BIG_ZONE_NEXT(big_zone);
         _root->big_zone_free_count++;
         UNLOCK_BIG_ZONE_FREE();
+
+#if ZONE_PURGE_DELAY_MS > 0
+        /* A program that only frees big chunks never flushes a
+         * quarantine, which is the other place this is called */
+        maybe_purge_idle_zones();
+#endif
         return;
     }
 
@@ -2758,14 +2812,19 @@ INTERNAL_HIDDEN ASSUME_ALIGNED void *_iso_big_alloc(size_t size, size_t alignmen
             LOG_AND_ABORT("Big zone free list not NULL (%p) but count is %d", _root->big_zone_free, _root->big_zone_free_count);
         }
 
-        iso_alloc_big_zone_t *big = _root->big_zone_free;
+        iso_alloc_big_zone_t *big = UNMASK_BIG_ZONE_NEXT(_root->big_zone_free);
+        iso_alloc_big_zone_t *chosen = NULL;
+        iso_alloc_big_zone_t *chosen_prev = NULL;
+        uint64_t candidates = 0;
 
-        /* Unmask the free list head pointer */
-        if(big != NULL) {
-            big = UNMASK_BIG_ZONE_NEXT(_root->big_zone_free);
-        }
-
-        /* Iterate the list looking for a zone we can use */
+        /* Walk the whole list and pick one of the zones that can
+         * satisfy this request uniformly at random. Taking the
+         * first one made reuse last in first out: the chunk a
+         * program just freed was the chunk its next allocation
+         * of that size got, which is exactly what someone
+         * exploiting a use after free wants to rely on. The n-th
+         * suitable zone replaces the choice with probability
+         * 1/n, which leaves every one of them equally likely */
         while(big != NULL) {
             if(big->free == false) {
                 LOG_AND_ABORT("Corrupted big zone free list, %p is in use", big);
@@ -2774,47 +2833,56 @@ INTERNAL_HIDDEN ASSUME_ALIGNED void *_iso_big_alloc(size_t size, size_t alignmen
             /* Check the canary value */
             check_big_canary(big);
 
-            /* We found a suitable big zone we can reuse */
             if(big->size >= size && (big->size - size) <= BIG_ZONE_WASTE * 2 &&
                (aligned == false || ((uintptr_t) big->user_pages_start & (alignment - 1)) == 0)) {
-                big->free = false;
-                _root->big_zone_free_count--;
-                UNPOISON_BIG_ZONE(big);
+                candidates++;
 
-                /* Remove this node from the list */
-                if(big == UNMASK_BIG_ZONE_NEXT(_root->big_zone_free)) {
-                    _root->big_zone_free = big->next;
-                } else {
-                    prev->next = big->next;
+                if((us_rand_uint64(&_root->big_zone_seed) % candidates) == 0) {
+                    chosen = big;
+                    chosen_prev = prev;
                 }
-
-                /* It is safe to unlock the free list here because
-                 * we unlinked the zone we are about to return */
-                UNLOCK_BIG_ZONE_FREE();
-
-                LOCK_BIG_ZONE_USED();
-                big->ttl++;
-                big_zone_used_push(big);
-                UNLOCK_BIG_ZONE_USED();
-#if PROTECT_FREE_BIG_ZONES
-                mprotect_pages(big->user_pages_start, big->size, PROT_READ | PROT_WRITE);
-#endif
-#if ARM_MTE
-                if(_root->arm_mte_enabled == true) {
-                    big->user_pages_start = iso_mte_set_tag_range(big->user_pages_start, big->size);
-                }
-#endif
-                return big->user_pages_start;
             }
 
             prev = big;
+            big = (big->next != NULL) ? UNMASK_BIG_ZONE_NEXT(big->next) : NULL;
+        }
 
-            if(big->next != NULL) {
-                big = UNMASK_BIG_ZONE_NEXT(big->next);
-            } else {
-                /* We've reached the end of the list */
-                break;
+        /* We found a suitable big zone we can reuse */
+        if(chosen != NULL) {
+            big = chosen;
+            big->free = false;
+            _root->big_zone_free_count--;
+            UNPOISON_BIG_ZONE(big);
+
+            if(big->resident != BIG_ZONE_RELEASED) {
+                _root->big_zone_resident_bytes -= big->size;
+                big->resident = BIG_ZONE_RELEASED;
             }
+
+            /* Remove this node from the list */
+            if(chosen_prev == NULL) {
+                _root->big_zone_free = big->next;
+            } else {
+                chosen_prev->next = big->next;
+            }
+
+            /* It is safe to unlock the free list here because
+             * we unlinked the zone we are about to return */
+            UNLOCK_BIG_ZONE_FREE();
+
+            LOCK_BIG_ZONE_USED();
+            big->ttl++;
+            big_zone_used_push(big);
+            UNLOCK_BIG_ZONE_USED();
+#if PROTECT_FREE_BIG_ZONES
+            mprotect_pages(big->user_pages_start, big->size, PROT_READ | PROT_WRITE);
+#endif
+#if ARM_MTE
+            if(_root->arm_mte_enabled == true) {
+                big->user_pages_start = iso_mte_set_tag_range(big->user_pages_start, big->size);
+            }
+#endif
+            return big->user_pages_start;
         }
     }
 

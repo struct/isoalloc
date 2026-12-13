@@ -252,6 +252,11 @@ assert(sizeof(size_t) >= 64)
 #define MIN_BITMAP_IDX 8
 
 #define BIG_ZONE_META_DATA_PAGE_COUNT 1
+
+/* Values of iso_alloc_big_zone_t.resident */
+#define BIG_ZONE_RELEASED 0
+#define BIG_ZONE_RESIDENT 1
+#define BIG_ZONE_RESIDENT_IDLE 2
 #define BIG_ZONE_USER_PAGE_COUNT 2
 #define BIG_ZONE_USER_PAGE_COUNT_SHIFT 1
 
@@ -604,6 +609,7 @@ INTERNAL_HIDDEN void _iso_alloc_search_stack(uint8_t *stack_start);
 INTERNAL_HIDDEN void reset_zone_in_place(iso_alloc_zone_t *zone);
 INTERNAL_HIDDEN void randomize_chunk_offset(iso_alloc_zone_t *zone, uint64_t *seed);
 INTERNAL_HIDDEN void _iso_alloc_purge_idle_zones(void);
+INTERNAL_HIDDEN void _iso_alloc_purge_idle_big_zones(void);
 
 #if UNIT_TESTING
 EXTERNAL_API iso_alloc_root *_get_root(void);
