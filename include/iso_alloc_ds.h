@@ -175,6 +175,11 @@ typedef struct {
 typedef struct iso_alloc_big_zone_t {
     uint64_t canary_a;
     bool free;
+    /* Only meaningful on the free list. BIG_ZONE_RELEASED when
+     * the pages were returned to the OS, otherwise the zone is
+     * still resident and this counts the purge passes it has
+     * sat through */
+    uint8_t resident;
     uint64_t size;
     uint32_t ttl;
     void *user_pages_start;
@@ -286,6 +291,11 @@ typedef struct {
      * create to avoid waiting for a zone another thread is
      * using. Twice the CPU count, see acquire_zone_for_class */
     uint32_t zones_per_class_cap;
+    /* Bytes of free big zones still resident, and the random
+     * stream that picks which free big zone an allocation
+     * reuses. Both are guarded by the big zone free lock */
+    uint64_t big_zone_resident_bytes;
+    uint64_t big_zone_seed;
     int32_t big_zone_free_count;
     int32_t big_zone_used_count;
     uint16_t zones_used;

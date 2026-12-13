@@ -121,6 +121,16 @@
  * are often backed by a large number of pages */
 #define BIG_ZONE_MAX_FREE_LIST 64
 
+/* A big zone on the free list keeps its pages resident so
+ * the next allocation of that size does not fault every one
+ * of them back in. This is the most memory, in bytes, the
+ * free list may hold resident. A zone freed beyond it has
+ * its pages returned to the OS at once. Resident zones that
+ * are not reused are released by the idle purge, between one
+ * and two ZONE_PURGE_DELAY_MS after they were freed. With
+ * the purge disabled nothing is kept resident */
+#define BIG_ZONE_RESIDENT_MAX (32 * 1024 * 1024)
+
 /* Big zones can be retired after a certain number of
  * allocations. Big zones pages will be unmapped and
  * not added to the free list after being used N times */

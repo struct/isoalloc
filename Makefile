@@ -456,6 +456,7 @@ tests: clean library_debug_unit_tests
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) $(UNIT_TESTING) tests/pointer_map_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/pointer_map_test $(LDFLAGS)
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) $(UNIT_TESTING) tests/zone_purge_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/zone_purge_test $(LDFLAGS)
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) $(UNIT_TESTING) tests/calloc_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/calloc_test $(LDFLAGS)
+	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) $(UNIT_TESTING) tests/big_zone_reuse_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/big_zone_reuse_test $(LDFLAGS)
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/printf_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/printf_test $(LDFLAGS)
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/thread_tests.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/thread_tests $(LDFLAGS)
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/thread_exit_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/thread_exit_test $(LDFLAGS)
