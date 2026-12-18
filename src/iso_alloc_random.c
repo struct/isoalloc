@@ -72,6 +72,8 @@ INTERNAL_HIDDEN INLINE uint64_t rand_uint64(void) {
     if(ret != 0) {
         LOG_AND_ABORT("Unable to gather enough entropy");
     }
+#else
+    (void) ret;
 #endif
 
     return val;
