@@ -744,7 +744,9 @@ INTERNAL_HIDDEN void randomize_chunk_offset(iso_alloc_zone_t *zone, uint64_t *se
 
     for(size_t c = count; c < covered; c++) {
         const bit_slot_t bit_slot = ((bit_slot_t) c << BITS_PER_CHUNK_SHIFT);
-        bm[bit_slot >> BITS_PER_QWORD_SHIFT] |= ((bitmap_index_t) 3 << WHICH_BIT(bit_slot));
+        /* The shift is done unsigned. The last chunk of a bitmap
+         * word puts a bit in the sign bit of bitmap_index_t */
+        bm[bit_slot >> BITS_PER_QWORD_SHIFT] |= (bitmap_index_t) (3ULL << WHICH_BIT(bit_slot));
     }
 }
 
