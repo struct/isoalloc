@@ -555,7 +555,10 @@ INTERNAL_HIDDEN INLINE void *__iso_memcpy(void *restrict dest, const void *restr
 
 INTERNAL_HIDDEN void *_iso_alloc_memcpy(void *restrict dest, const void *restrict src, size_t n) {
 #if MEMCPY_SANITY
-    if(n > SMALLEST_CHUNK_SZ) {
+    /* The C library and other constructors call this before
+     * the allocator has a root. Nothing is allocated yet so
+     * there is nothing to check */
+    if(n > SMALLEST_CHUNK_SZ && _root != NULL) {
         /* The zone map lookup takes no lock. A pointer that is
          * not in any zone is not checked */
         iso_alloc_zone_t *zone = iso_find_zone_range(dest);
@@ -614,7 +617,10 @@ INTERNAL_HIDDEN INLINE void *__iso_memmove(void *dest, const void *src, size_t n
 
 INTERNAL_HIDDEN void *_iso_alloc_memmove(void *dest, const void *src, size_t n) {
 #if MEMCPY_SANITY
-    if(n > SMALLEST_CHUNK_SZ) {
+    /* The C library and other constructors call this before
+     * the allocator has a root. Nothing is allocated yet so
+     * there is nothing to check */
+    if(n > SMALLEST_CHUNK_SZ && _root != NULL) {
         /* The zone map lookup takes no lock. A pointer that is
          * not in any zone is not checked */
         iso_alloc_zone_t *zone = iso_find_zone_range(dest);
@@ -660,7 +666,8 @@ INTERNAL_HIDDEN INLINE void *__iso_memset(void *dest, int b, size_t n) {
 
 INTERNAL_HIDDEN void *_iso_alloc_memset(void *dest, int b, size_t n) {
 #if MEMSET_SANITY
-    if(n > SMALLEST_CHUNK_SZ) {
+    /* See _iso_alloc_memcpy for why _root can be NULL here */
+    if(n > SMALLEST_CHUNK_SZ && _root != NULL) {
         iso_alloc_zone_t *zone = iso_find_zone_range(dest);
 
         if(zone != NULL && MEM_SANITY_CHK(dest, UNMASK_USER_PTR(zone), zone->chunk_size)) {
