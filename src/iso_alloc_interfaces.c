@@ -1,8 +1,10 @@
 /* iso_alloc_interfaces.c - A secure memory allocator
  * Copyright 2023 - chris.rohlf@gmail.com */
 
-#include "iso_alloc.h"
+/* The internal header goes first. It defines _GNU_SOURCE, which
+ * only has an effect before the first system header is read */
 #include "iso_alloc_internal.h"
+#include "iso_alloc.h"
 #include "iso_alloc_ds.h"
 #include "iso_alloc_sanity.h"
 

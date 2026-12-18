@@ -341,7 +341,11 @@ HOOKS = $(MALLOC_HOOK)
 ## inlined. On aarch64 with GCC this removes about 30% of the
 ## instructions in an allocation and free
 OPTIMIZE = -O2 -fstrict-aliasing -Wstrict-aliasing $(LTO)
-COMMON_CFLAGS = -Wall -Iinclude/ $(THREAD_SUPPORT) $(PRE_POPULATE_PAGES) $(STARTUP_MEM_USAGE)
+## _GNU_SOURCE has to be set before the first system header is
+## read. iso_alloc_internal.h defines it, but most files include
+## the public header first, and without -pthread glibc then hides
+## POSIX types such as siginfo_t from a -std=c11 build
+COMMON_CFLAGS = -Wall -Iinclude/ -D_GNU_SOURCE $(THREAD_SUPPORT) $(PRE_POPULATE_PAGES) $(STARTUP_MEM_USAGE)
 BUILD_ERROR_FLAGS = -Wno-pointer-arith -Wno-gnu-zero-variadic-macro-arguments -Wno-format-pedantic
 ifneq ($(CC), gcc)
 BUILD_ERROR_FLAGS := $(BUILD_ERROR_FLAGS) -Werror -pedantic
