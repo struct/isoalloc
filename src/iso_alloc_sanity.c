@@ -517,6 +517,16 @@ INTERNAL_HIDDEN void *_iso_alloc_sample(const size_t size) {
 }
 #endif
 
+#if MEMCPY_SANITY || MEMSET_SANITY
+/* The loops below are what memcpy, memmove and memset resolve to
+ * when the library exports its own. An optimizing compiler sees a
+ * loop that copies or fills bytes and replaces it with a call to
+ * memcpy or memset, which is the hook that got us here, and the
+ * process recurses until the stack is gone. An empty asm statement
+ * that claims to modify the pointer hides the pattern */
+#define NO_LOOP_IDIOM(ptr) __asm__ __volatile__("" : "+r"(ptr))
+#endif
+
 INTERNAL_HIDDEN INLINE void *__iso_memcpy(void *restrict dest, const void *restrict src, size_t n) {
 #if MEMCPY_SANITY
     char *p_dest = (char *) dest;
@@ -528,11 +538,13 @@ INTERNAL_HIDDEN INLINE void *__iso_memcpy(void *restrict dest, const void *restr
         p_dest += 16;
         p_src += 16;
         n -= 16;
+        NO_LOOP_IDIOM(p_dest);
     }
 #endif
 
     while(n--) {
         *p_dest++ = *p_src++;
+        NO_LOOP_IDIOM(p_dest);
     }
 
     return dest;
@@ -582,11 +594,13 @@ INTERNAL_HIDDEN INLINE void *__iso_memmove(void *dest, const void *src, size_t n
             p_src -= 16;
             vst1q_u8((uint8_t *) p_dest, vld1q_u8((const uint8_t *) p_src));
             n -= 16;
+            NO_LOOP_IDIOM(p_dest);
         }
 #endif
 
         while(n--) {
             *--p_dest = *--p_src;
+            NO_LOOP_IDIOM(p_dest);
         }
     } else {
         dest = __iso_memcpy(dest, src, n);
@@ -629,11 +643,13 @@ INTERNAL_HIDDEN INLINE void *__iso_memset(void *dest, int b, size_t n) {
         vst1q_u8((uint8_t *) p_dest, vec);
         p_dest += 16;
         n -= 16;
+        NO_LOOP_IDIOM(p_dest);
     }
 #endif
 
     while(n--) {
         *p_dest++ = b;
+        NO_LOOP_IDIOM(p_dest);
     }
 
     return dest;
