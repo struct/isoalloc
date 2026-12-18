@@ -515,10 +515,21 @@ profiler_tests: clean
 	$(CC) $(CFLAGS) $(HEAP_PROFILER_FLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/profiler_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/profiler_test $(LDFLAGS) -ldl
 	utils/run_profiler_tests.sh
 
+## Tests manual initialization and teardown. The test needs a
+## library without the constructor and with destructor cleanup,
+## so the target sets both. On macOS the malloc hooks are left
+## out as well: libSystem allocates before main() runs, and with
+## the hooks in and no constructor that reaches an allocator
+## nothing has initialized yet
+init_test: AUTO_CTOR_DTOR = -DAUTO_CTOR_DTOR=0
+init_test: ISO_DTOR_CLEANUP = -DISO_DTOR_CLEANUP=1
+ifeq ($(UNAME), Darwin)
+init_test: MALLOC_HOOK = -DMALLOC_HOOK=0
+endif
 init_test: clean library_debug_unit_tests
 	@echo "make init_test"
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/init_destroy.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/init_destroy $(LDFLAGS)
-	build/init_destroy
+	LD_LIBRARY_PATH=$(BUILD_DIR)/ $(BUILD_DIR)/init_destroy
 
 libc_sanity_tests: clean library_debug_unit_tests
 	@echo "make libc_sanity_tests"
