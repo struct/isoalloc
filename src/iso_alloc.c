@@ -8,6 +8,27 @@
 #include "iso_alloc_profiler.h"
 #endif
 
+/* Flushes a quarantine from a path that holds no lock yet.
+ * The lock order is root, then quarantine: that is what
+ * flush_all_quarantines and the fork handlers take. A build
+ * that searches zones or verifies them on free needs the root
+ * lock for some of the chunks it flushes, and taking it under
+ * the quarantine lock deadlocks against either of those, so
+ * such a build takes the root lock first for the whole flush */
+static void flush_quarantine_unlocked(iso_quarantine_t *q) {
+#if UAF_PTR_PAGE || FUZZ_MODE
+    LOCK_ROOT();
+    LOCK_QUARANTINE(q);
+    flush_quarantine(q, true);
+    UNLOCK_QUARANTINE(q);
+    UNLOCK_ROOT();
+#else
+    LOCK_QUARANTINE(q);
+    flush_quarantine(q, false);
+    UNLOCK_QUARANTINE(q);
+#endif
+}
+
 #if THREAD_SUPPORT
 
 #if USE_SPINLOCK
@@ -119,9 +140,7 @@ static void thread_state_dtor(void *arg) {
     iso_thread_state_t *ts = (iso_thread_state_t *) arg;
     iso_quarantine_t *q = &ts->quarantine;
 
-    LOCK_QUARANTINE(q);
-    flush_quarantine(q, false);
-    UNLOCK_QUARANTINE(q);
+    flush_quarantine_unlocked(q);
 
     LOCK_THREAD_REGISTRY();
     iso_quarantine_t **link = &_root->quarantines;
@@ -725,7 +744,9 @@ INTERNAL_HIDDEN void randomize_chunk_offset(iso_alloc_zone_t *zone, uint64_t *se
 
     for(size_t c = count; c < covered; c++) {
         const bit_slot_t bit_slot = ((bit_slot_t) c << BITS_PER_CHUNK_SHIFT);
-        bm[bit_slot >> BITS_PER_QWORD_SHIFT] |= ((bitmap_index_t) 3 << WHICH_BIT(bit_slot));
+        /* The shift is done unsigned. The last chunk of a bitmap
+         * word puts a bit in the sign bit of bitmap_index_t */
+        bm[bit_slot >> BITS_PER_QWORD_SHIFT] |= (bitmap_index_t) (3ULL << WHICH_BIT(bit_slot));
     }
 }
 
@@ -2287,9 +2308,7 @@ INTERNAL_HIDDEN void flush_caches(void) {
 
     iso_quarantine_t *q = THREAD_QUARANTINE();
 
-    LOCK_QUARANTINE(q);
-    flush_quarantine(q, false);
-    UNLOCK_QUARANTINE(q);
+    flush_quarantine_unlocked(q);
 }
 
 /* Frees every chunk in the quarantine. The caller holds the
@@ -2389,9 +2408,7 @@ INTERNAL_HIDDEN void _iso_free(void *p, bool permanent) {
      * flush shrinks it, so a full reading here is reliable
      * and a not full reading stays true until we push */
     if(UNLIKELY(q->count >= CHUNK_QUARANTINE_SZ)) {
-        LOCK_QUARANTINE(q);
-        flush_quarantine(q, false);
-        UNLOCK_QUARANTINE(q);
+        flush_quarantine_unlocked(q);
 
 #if ZONE_PURGE_DELAY_MS > 0
         /* Once per flush is often enough to check the clock */

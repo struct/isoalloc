@@ -341,7 +341,11 @@ HOOKS = $(MALLOC_HOOK)
 ## inlined. On aarch64 with GCC this removes about 30% of the
 ## instructions in an allocation and free
 OPTIMIZE = -O2 -fstrict-aliasing -Wstrict-aliasing $(LTO)
-COMMON_CFLAGS = -Wall -Iinclude/ $(THREAD_SUPPORT) $(PRE_POPULATE_PAGES) $(STARTUP_MEM_USAGE)
+## _GNU_SOURCE has to be set before the first system header is
+## read. iso_alloc_internal.h defines it, but most files include
+## the public header first, and without -pthread glibc then hides
+## POSIX types such as siginfo_t from a -std=c11 build
+COMMON_CFLAGS = -Wall -Iinclude/ -D_GNU_SOURCE $(THREAD_SUPPORT) $(PRE_POPULATE_PAGES) $(STARTUP_MEM_USAGE)
 BUILD_ERROR_FLAGS = -Wno-pointer-arith -Wno-gnu-zero-variadic-macro-arguments -Wno-format-pedantic
 ifneq ($(CC), gcc)
 BUILD_ERROR_FLAGS := $(BUILD_ERROR_FLAGS) -Werror -pedantic
@@ -353,7 +357,7 @@ CFLAGS += $(COMMON_CFLAGS) $(DISABLE_CANARY) $(BUILD_ERROR_FLAGS) $(HOOKS) $(HEA
 	$(EXPERIMENTAL) $(UAF_PTR_PAGE) $(VERIFY_FREE_BIT_SLOTS) $(NAMED_MAPPINGS) $(ABORT_ON_NULL) $(ABORT_ON_UNOWNED_PTR) $(NO_ZERO_ALLOCATIONS) \
 	$(ABORT_NO_ENTROPY) $(ISO_DTOR_CLEANUP) $(RANDOMIZE_FREELIST) $(USE_SPINLOCK) $(HUGE_PAGES) ${THP_PAGES} $(USE_MLOCK) \
 	$(MEMORY_TAGGING) $(STRONG_SIZE_ISOLATION) $(MEMSET_SANITY) $(AUTO_CTOR_DTOR) $(SIGNAL_HANDLER) \
-	$(BIG_ZONE_META_DATA_GUARD) $(BIG_ZONE_GUARD) $(PROTECT_UNUSED_BIG_ZONE) $(MASK_PTRS) $(SANITIZE_CHUNKS) $(FUZZ_MODE) \
+	$(BIG_ZONE_META_DATA_GUARD) $(BIG_ZONE_GUARD) $(PROTECT_FREE_BIG_ZONES) $(MASK_PTRS) $(SANITIZE_CHUNKS) $(FUZZ_MODE) \
 	$(PERM_FREE_REALLOC) $(ARM_MTE) $(DONT_USE_NEON)
 CXXFLAGS = $(COMMON_CFLAGS) -DCPP_SUPPORT=1 -std=$(STDCXX) $(SANITIZER_SUPPORT) $(HOOKS)
 
@@ -511,10 +515,21 @@ profiler_tests: clean
 	$(CC) $(CFLAGS) $(HEAP_PROFILER_FLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/profiler_test.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/profiler_test $(LDFLAGS) -ldl
 	utils/run_profiler_tests.sh
 
+## Tests manual initialization and teardown. The test needs a
+## library without the constructor and with destructor cleanup,
+## so the target sets both. On macOS the malloc hooks are left
+## out as well: libSystem allocates before main() runs, and with
+## the hooks in and no constructor that reaches an allocator
+## nothing has initialized yet
+init_test: AUTO_CTOR_DTOR = -DAUTO_CTOR_DTOR=0
+init_test: ISO_DTOR_CLEANUP = -DISO_DTOR_CLEANUP=1
+ifeq ($(UNAME), Darwin)
+init_test: MALLOC_HOOK = -DMALLOC_HOOK=0
+endif
 init_test: clean library_debug_unit_tests
 	@echo "make init_test"
 	$(CC) $(CFLAGS) $(EXE_CFLAGS) $(DEBUG_LOG_FLAGS) $(GDB_FLAGS) $(OS_FLAGS) tests/init_destroy.c $(ISO_ALLOC_PRINTF_SRC) -o $(BUILD_DIR)/init_destroy $(LDFLAGS)
-	build/init_destroy
+	LD_LIBRARY_PATH=$(BUILD_DIR)/ $(BUILD_DIR)/init_destroy
 
 libc_sanity_tests: clean library_debug_unit_tests
 	@echo "make libc_sanity_tests"

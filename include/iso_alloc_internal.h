@@ -83,20 +83,17 @@ assert(sizeof(size_t) >= 64)
 #if ENABLE_ASAN
 #include <sanitizer/asan_interface.h>
 
-#define POISON_ZONE(zone)                                                      \
-    if(IS_POISONED_RANGE(UNMASK_USER_PTR(zone), ZONE_USER_SIZE) == 0) {        \
-        ASAN_POISON_MEMORY_REGION(UNMASK_USER_PTR(zone), ZONE_USER_SIZE);      \
-    }                                                                          \
-    if(IS_POISONED_RANGE(UNMASK_BITMAP_PTR(zone), zone->bitmap_size) == 0) {   \
-        ASAN_POISON_MEMORY_REGION(UNMASK_BITMAP_PTR(zone), zone->bitmap_size); \
+/* Only the user pages of a zone are poisoned. The bitmap is
+ * the allocators own state and it is read and written on every
+ * allocation and free by code that is itself instrumented */
+#define POISON_ZONE(zone)                                                 \
+    if(IS_POISONED_RANGE(UNMASK_USER_PTR(zone), ZONE_USER_SIZE) == 0) {   \
+        ASAN_POISON_MEMORY_REGION(UNMASK_USER_PTR(zone), ZONE_USER_SIZE); \
     }
 
-#define UNPOISON_ZONE(zone)                                                      \
-    if(IS_POISONED_RANGE(UNMASK_USER_PTR(zone), ZONE_USER_SIZE) != 0) {          \
-        ASAN_UNPOISON_MEMORY_REGION(UNMASK_USER_PTR(zone), ZONE_USER_SIZE);      \
-    }                                                                            \
-    if(IS_POISONED_RANGE(UNMASK_BITMAP_PTR(zone), zone->bitmap_size) != 0) {     \
-        ASAN_UNPOISON_MEMORY_REGION(UNMASK_BITMAP_PTR(zone), zone->bitmap_size); \
+#define UNPOISON_ZONE(zone)                                                 \
+    if(IS_POISONED_RANGE(UNMASK_USER_PTR(zone), ZONE_USER_SIZE) != 0) {     \
+        ASAN_UNPOISON_MEMORY_REGION(UNMASK_USER_PTR(zone), ZONE_USER_SIZE); \
     }
 
 #define POISON_ZONE_CHUNK(zone, ptr)                      \

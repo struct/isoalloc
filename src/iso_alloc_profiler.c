@@ -451,36 +451,40 @@ INTERNAL_HIDDEN void _iso_alloc_profile(size_t size) {
         }
     }
 
-    if(_alloc_bts_count < BACKTRACE_DEPTH_SZ) {
-        iso_alloc_traces_t *abts = NULL;
-        uint16_t hash = (_get_backtrace_hash() & HG_SIZE);
+    iso_alloc_traces_t *abts = NULL;
+    const uint16_t hash = (_get_backtrace_hash() & HG_SIZE);
 
-        /* Take the backtrace hash and determine if its already been seen */
-        for(size_t i = 0; i < _alloc_bts_count; i++) {
-            if(_alloc_bts[i].backtrace_hash == hash) {
-                abts = &_alloc_bts[i];
+    /* Take the backtrace hash and determine if its already been
+     * seen. A known backtrace is counted even when the table is
+     * full, only a new one needs a free entry */
+    for(size_t i = 0; i < _alloc_bts_count; i++) {
+        if(_alloc_bts[i].backtrace_hash == hash) {
+            abts = &_alloc_bts[i];
 
-                if(abts->lower_bound_size == 0 || size < abts->lower_bound_size) {
-                    abts->lower_bound_size = size;
-                }
-
-                if(abts->upper_bound_size == 0 || size > abts->upper_bound_size) {
-                    abts->upper_bound_size = size;
-                }
-
-                abts->call_count++;
-                break;
+            if(abts->lower_bound_size == 0 || size < abts->lower_bound_size) {
+                abts->lower_bound_size = size;
             }
-        }
 
-        /* We haven't seen this backtrace before */
-        if(abts == NULL) {
-            abts = &_alloc_bts[_alloc_bts_count];
-            abts->backtrace_hash = hash;
+            if(abts->upper_bound_size == 0 || size > abts->upper_bound_size) {
+                abts->upper_bound_size = size;
+            }
 
-            _save_alloc_backtrace(abts);
-            _alloc_bts_count++;
+            abts->call_count++;
+            break;
         }
+    }
+
+    /* We haven't seen this backtrace before. This sample
+     * is its first call and sets both of its size bounds */
+    if(abts == NULL && _alloc_bts_count < BACKTRACE_DEPTH_SZ) {
+        abts = &_alloc_bts[_alloc_bts_count];
+        abts->backtrace_hash = hash;
+        abts->call_count = 1;
+        abts->lower_bound_size = size;
+        abts->upper_bound_size = size;
+
+        _save_alloc_backtrace(abts);
+        _alloc_bts_count++;
     }
 }
 
@@ -496,27 +500,29 @@ INTERNAL_HIDDEN void _iso_free_profile(void) {
 
     _free_sampled_count++;
 
-    if(_free_bts_count < BACKTRACE_DEPTH_SZ) {
-        iso_free_traces_t *fbts = NULL;
-        uint16_t hash = (_get_backtrace_hash() & HG_SIZE);
+    iso_free_traces_t *fbts = NULL;
+    const uint16_t hash = (_get_backtrace_hash() & HG_SIZE);
 
-        /* Take the backtrace hash and determine if its already been seen */
-        for(size_t i = 0; i < _free_bts_count; i++) {
-            if(_free_bts[i].backtrace_hash == hash) {
-                fbts = &_free_bts[i];
-                fbts->call_count++;
-                break;
-            }
+    /* Take the backtrace hash and determine if its already been
+     * seen. A known backtrace is counted even when the table is
+     * full, only a new one needs a free entry */
+    for(size_t i = 0; i < _free_bts_count; i++) {
+        if(_free_bts[i].backtrace_hash == hash) {
+            fbts = &_free_bts[i];
+            fbts->call_count++;
+            break;
         }
+    }
 
-        /* We haven't seen this backtrace before */
-        if(fbts == NULL) {
-            fbts = &_free_bts[_free_bts_count];
-            fbts->backtrace_hash = hash;
+    /* We haven't seen this backtrace before. This
+     * sample is its first call */
+    if(fbts == NULL && _free_bts_count < BACKTRACE_DEPTH_SZ) {
+        fbts = &_free_bts[_free_bts_count];
+        fbts->backtrace_hash = hash;
+        fbts->call_count = 1;
 
-            _save_free_backtrace(fbts);
-            _free_bts_count++;
-        }
+        _save_free_backtrace(fbts);
+        _free_bts_count++;
     }
 }
 

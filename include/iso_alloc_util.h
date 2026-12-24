@@ -19,7 +19,9 @@
 #if USE_MLOCK
 #define MLOCK(p, s) mlock(p, s)
 #else
-#define MLOCK(p, s)
+/* Evaluates to nothing but still names its arguments, so a
+ * variable that only exists to be locked is not unused */
+#define MLOCK(p, s) ((void) (p), (void) (s))
 #endif
 
 INTERNAL_HIDDEN void *create_guard_page(void *p);

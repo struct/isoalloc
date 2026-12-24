@@ -1,8 +1,8 @@
 // iso_alloc.cpp - A secure memory allocator
 // Copyright 2023 - chris.rohlf@gmail.com
 
-#include "iso_alloc.h"
 #include "iso_alloc_internal.h"
+#include "iso_alloc.h"
 
 #if CPP_SUPPORT
 #if MALLOC_HOOK

@@ -163,7 +163,7 @@ int main(int argc, char *argv[]) {
         }
     }
 
-#if !DISABLE_CANARY
+#if !DISABLE_CANARY && !ENABLE_ASAN
     iso_alloc_zone_t *zone = find_zone(root, ZONE_1024, true);
 
     if(zone == NULL) {
