@@ -132,7 +132,11 @@ typedef struct {
     bool tagged; /* Zone supports memory tagging */
 #endif
 #if CPU_PIN
-    uint8_t cpu_core; /* What CPU core this zone is pinned to */
+    /* What CPU core this zone is pinned to. Wide enough for
+     * any core number: a narrower field wraps on a machine with
+     * more than 256 cores, and a zone created on one of the high
+     * cores then never matches the core it is compared against */
+    int16_t cpu_core;
 #endif
     uint32_t alloc_count; /* Total number of lifetime allocations */
     uint32_t bitmap_size; /* Size of the bitmap in bytes */

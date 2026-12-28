@@ -1179,7 +1179,7 @@ INTERNAL_HIDDEN iso_alloc_zone_t *_iso_new_zone(size_t size, bool internal, int3
     get_next_free_bit_slot(new_zone);
 
 #if CPU_PIN
-    new_zone->cpu_core = _iso_getcpu();
+    new_zone->cpu_core = (int16_t) _iso_getcpu();
 #endif
 
     POISON_ZONE(new_zone);
@@ -1507,7 +1507,13 @@ INTERNAL_HIDDEN FLATTEN iso_alloc_zone_t *is_zone_usable(iso_alloc_zone_t *zone,
 #if CPU_PIN
     /* A negative value means this platform cannot report
      * the current CPU, so pinning is disabled rather than
-     * every zone failing to match a core it never had */
+     * every zone failing to match a core it never had.
+     * Private zones are pinned as well: a caller that is
+     * refused an internal zone is given another one, but
+     * iso_alloc_from_zone returns NULL when its thread is
+     * not on the core that created the zone. A caller that
+     * uses private zones in a CPU_PIN build has to keep the
+     * thread on that core */
     const int cpu = _iso_getcpu();
 
     if(cpu >= 0 && zone->cpu_core != cpu) {

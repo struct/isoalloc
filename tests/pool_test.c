@@ -33,7 +33,88 @@ int allocate(size_t array_size, size_t allocation_size) {
     return OK;
 }
 
+#if CPU_PIN && defined(__linux__)
+/* Moves the calling thread to the nth CPU it is allowed
+ * to run on. Returns false if there is no such CPU */
+static bool run_on_nth_cpu(const cpu_set_t *allowed, int n) {
+    for(int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+        if(CPU_ISSET(cpu, allowed) && n-- == 0) {
+            cpu_set_t one;
+            CPU_ZERO(&one);
+            CPU_SET(cpu, &one);
+            return sched_setaffinity(0, sizeof(one), &one) == 0;
+        }
+    }
+
+    return false;
+}
+
+/* CPU_PIN restricts a zone to the core that created it, and
+ * that includes private zones. A private zone has to refuse a
+ * thread that is on another core and serve it again once it is
+ * back. Returns with the thread held on one core, which the
+ * rest of this test needs: the scheduler moving it between
+ * allocations would make a zone with room return NULL */
+static void pinned_private_zone(void) {
+    cpu_set_t allowed;
+
+    if(sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        LOG_AND_ABORT("Failed to read the CPU affinity of this thread");
+    }
+
+    if(run_on_nth_cpu(&allowed, 0) == false) {
+        LOG_AND_ABORT("Failed to hold this thread on one CPU core");
+    }
+
+    if(CPU_COUNT(&allowed) < 2) {
+        return;
+    }
+
+    iso_alloc_zone_handle *zone = iso_alloc_new_zone(ZONE_64);
+
+    if(zone == NULL) {
+        LOG_AND_ABORT("Failed to create a private zone");
+    }
+
+    if(iso_alloc_from_zone(zone) == NULL) {
+        LOG_AND_ABORT("A private zone refused an allocation on the CPU core that created it");
+    }
+
+    if(run_on_nth_cpu(&allowed, 1) == false) {
+        LOG_AND_ABORT("Failed to move this thread to another CPU core");
+    }
+
+    if(iso_alloc_from_zone(zone) != NULL) {
+        LOG_AND_ABORT("A private zone allocated on a CPU core other than the one that created it");
+    }
+
+    /* Internal zones are pinned too, but the allocator finds
+     * or creates one for this core so this never fails */
+    void *q = iso_alloc(ZONE_64);
+
+    if(q == NULL) {
+        LOG_AND_ABORT("Failed to allocate from an internal zone after moving to another CPU core");
+    }
+
+    iso_free(q);
+
+    if(run_on_nth_cpu(&allowed, 0) == false) {
+        LOG_AND_ABORT("Failed to move this thread back to its first CPU core");
+    }
+
+    if(iso_alloc_from_zone(zone) == NULL) {
+        LOG_AND_ABORT("A private zone refused an allocation after its thread returned to the CPU core that created it");
+    }
+
+    iso_alloc_destroy_zone(zone);
+}
+#endif
+
 int main(int argc, char *argv[]) {
+#if CPU_PIN && defined(__linux__)
+    pinned_private_zone();
+#endif
+
     for(int i = 0; i < sizeof(array_sizes) / sizeof(uint32_t); i++) {
         for(int z = 0; z < sizeof(allocation_sizes) / sizeof(uint32_t); z++) {
             allocate(array_sizes[i], allocation_sizes[z]);
