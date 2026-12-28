@@ -67,6 +67,20 @@ int main(int argc, char *argv[]) {
     return 0;
 #endif
 
+#if CPU_PIN_STRICT_FREE && defined(__linux__)
+    /* Every thread frees its own chunks, but with this option a
+     * free aborts if the scheduler moved the thread to another
+     * core after it allocated. Holding the process on the core
+     * it is on keeps every thread there, they inherit the mask */
+    cpu_set_t one;
+    CPU_ZERO(&one);
+    CPU_SET(sched_getcpu(), &one);
+
+    if(sched_setaffinity(0, sizeof(one), &one) != 0) {
+        LOG_AND_ABORT("Failed to hold this process on one CPU core");
+    }
+#endif
+
     if(pthread_key_create(&late_key, late_free) != 0) {
         LOG_AND_ABORT("pthread_key_create failed");
     }
