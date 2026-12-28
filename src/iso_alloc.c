@@ -1179,7 +1179,7 @@ INTERNAL_HIDDEN iso_alloc_zone_t *_iso_new_zone(size_t size, bool internal, int3
     get_next_free_bit_slot(new_zone);
 
 #if CPU_PIN
-    new_zone->cpu_core = _iso_getcpu();
+    new_zone->cpu_core = (int16_t) _iso_getcpu();
 #endif
 
     POISON_ZONE(new_zone);
@@ -1507,7 +1507,13 @@ INTERNAL_HIDDEN FLATTEN iso_alloc_zone_t *is_zone_usable(iso_alloc_zone_t *zone,
 #if CPU_PIN
     /* A negative value means this platform cannot report
      * the current CPU, so pinning is disabled rather than
-     * every zone failing to match a core it never had */
+     * every zone failing to match a core it never had.
+     * Private zones are pinned as well: a caller that is
+     * refused an internal zone is given another one, but
+     * iso_alloc_from_zone returns NULL when its thread is
+     * not on the core that created the zone. A caller that
+     * uses private zones in a CPU_PIN build has to keep the
+     * thread on that core */
     const int cpu = _iso_getcpu();
 
     if(cpu >= 0 && zone->cpu_core != cpu) {
@@ -2259,6 +2265,26 @@ INTERNAL_HIDDEN void iso_free_chunk_from_zone(iso_alloc_zone_t *zone, void *rest
     POISON_ZONE_CHUNK(zone, p);
 }
 
+#if CPU_PIN_STRICT_FREE
+/* Aborts unless the calling thread is on the core that zone is
+ * pinned to. Called where a free enters the allocator and not
+ * where the chunk leaves the quarantine: a flush runs later and
+ * can run on another thread, see flush_all_quarantines. The
+ * core is read without the zone lock. It is written once when
+ * the zone is created and a zone that holds a live chunk is
+ * never replaced, so for a valid free it cannot change */
+static void verify_free_cpu(const iso_alloc_zone_t *zone, const void *p) {
+    /* A negative value means this platform cannot report the
+     * current CPU and nothing is pinned, see is_zone_usable */
+    const int cpu = _iso_getcpu();
+
+    if(UNLIKELY(cpu >= 0 && zone->cpu_core != cpu)) {
+        LOG_AND_ABORT("Chunk at 0x%p belongs to zone[%d] which is pinned to CPU core %d but was freed on core %d",
+                      p, zone->index, zone->cpu_core, cpu);
+    }
+}
+#endif
+
 INTERNAL_HIDDEN void _iso_free_from_zone(void *p, iso_alloc_zone_t *zone, bool permanent) {
     if(p == NULL || zone == NULL) {
         return;
@@ -2297,6 +2323,10 @@ INTERNAL_HIDDEN void _iso_free_from_zone(void *p, iso_alloc_zone_t *zone, bool p
     if(UNLIKELY(up < user_pages_start || up >= (user_pages_start + ZONE_USER_SIZE))) {
         LOG_AND_ABORT("Chunk at 0x%p does not belong to zone[%d] for chunk size %d", p, zone->index, zone->chunk_size);
     }
+
+#if CPU_PIN_STRICT_FREE
+    verify_free_cpu(zone, p);
+#endif
 
     _iso_free_internal_unlocked(p, permanent, zone, false);
 }
@@ -2394,6 +2424,17 @@ INTERNAL_HIDDEN void _iso_free(void *p, bool permanent) {
          * random tag for the first 16 byte granule at this address */
         p = (void *) iso_mte_create_tag(p, (1ULL << iso_mte_extract_tag(p)));
         iso_mte_set_tag(p);
+    }
+#endif
+
+#if CPU_PIN_STRICT_FREE
+    /* Big zones are not pinned, only a chunk from a zone is
+     * checked. A pointer we do not own is reported when the
+     * chunk is freed for real */
+    iso_alloc_zone_t *pinned_zone = iso_find_zone_range(p);
+
+    if(pinned_zone != NULL) {
+        verify_free_cpu(pinned_zone, p);
     }
 #endif
 
@@ -2497,6 +2538,10 @@ INTERNAL_HIDDEN void _iso_free_size(void *p, size_t size) {
     if(UNLIKELY(zone->chunk_size < size)) {
         LOG_AND_ABORT("Invalid size (expected %d, got %d) for chunk 0x%p", zone->chunk_size, size, p);
     }
+
+#if CPU_PIN_STRICT_FREE
+    verify_free_cpu(zone, p);
+#endif
 
     _iso_free_internal_unlocked(p, false, zone, false);
 }

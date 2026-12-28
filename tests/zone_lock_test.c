@@ -118,6 +118,12 @@ int main(int argc, char *argv[]) {
     return 0;
 #endif
 
+#if CPU_PIN_STRICT_FREE
+    /* This test frees chunks on threads that did not allocate
+     * them, which is what CPU_PIN_STRICT_FREE aborts on */
+    return 0;
+#endif
+
     iso_alloc_root *root = _get_root();
 
     if(root == NULL) {

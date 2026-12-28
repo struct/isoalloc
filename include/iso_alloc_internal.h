@@ -7,6 +7,10 @@
 #define _GNU_SOURCE 1
 #endif
 
+#if CPU_PIN_STRICT_FREE && !CPU_PIN
+#error "CPU_PIN_STRICT_FREE restricts free to the core a zone is pinned to and requires CPU_PIN=1"
+#endif
+
 #if !__aarch64__ && !__x86_64__
 #pragma error "IsoAlloc is untested and unsupported on 32 bit platforms"
 assert(sizeof(size_t) >= 64)
